@@ -133,14 +133,15 @@ def test_signed_transaction_is_durable_and_hidden_from_public_record(tmp_path):
     record = store.get(req.request_id)
     assert record["status"] == "SIGNED_AWAITING_CONSUME"
     assert record["tx_hash"] == tx_hash
-    assert record["raw_transaction"] != raw_tx
-    assert Fernet(encryption_key).decrypt(record["raw_transaction"]) == raw_tx
+    assert "raw_transaction" not in record
+    assert not hasattr(store, "cipher")
+    assert store.get_signed_transaction(req.request_id) == raw_tx
 
     store.update(req.request_id, "AUTHORIZED_CONSUMED")
     assert store.get(req.request_id)["authorization_consumed"] == 1
-    assert Fernet(encryption_key).decrypt(store.get(req.request_id)["raw_transaction"]) == raw_tx
+    assert store.get_signed_transaction(req.request_id) == raw_tx
     store.clear_signed_transaction(req.request_id)
-    assert store.get(req.request_id)["raw_transaction"] is None
+    assert store.get_signed_transaction(req.request_id) is None
 
 
 
@@ -263,7 +264,7 @@ def test_definitive_verigate_rejection_discards_persisted_signed_transaction(mon
     record = payment_store.get(req.request_id)
     assert record["status"] == "REJECTED"
     assert record["authorization_consumed"] == 0
-    assert record["raw_transaction"] is None
+    assert payment_store.get_signed_transaction(req.request_id) is None
 
 
 
@@ -312,7 +313,7 @@ def test_ambiguous_verigate_failure_preserves_signed_transaction_for_reconciliat
     record = payment_store.get(req.request_id)
     assert record["status"] == "UNKNOWN_REQUIRES_RECONCILIATION"
     assert record["authorization_consumed"] == 0
-    assert Fernet(encryption_key).decrypt(record["raw_transaction"]) == b"signed-transaction"
+    assert payment_store.get_signed_transaction(req.request_id) == b"signed-transaction"
 
 
 class _FakeVerigateResponse:
@@ -629,8 +630,10 @@ def test_reconcile_refuses_automatic_rebroadcast_after_consume_before_ledger_mar
     assert exc.value.status_code == 409
     assert "manual authorization reconciliation" in exc.value.detail
     assert rpc_attempts == []
-    record = PaymentStore(payment_store.path, encryption_key=encryption_key).get(request_id)
-    assert Fernet(encryption_key).decrypt(record["raw_transaction"]) == raw_tx
+    restarted_store = PaymentStore(payment_store.path, encryption_key=encryption_key)
+    record = restarted_store.get(request_id)
+    assert restarted_store.get_signed_transaction(request_id) == raw_tx
+    assert "raw_transaction" not in record
     assert record["authorization_consumed"] == 0
 
 
@@ -693,7 +696,8 @@ def test_reconcile_after_restart_rebroadcasts_identical_bytes_and_confirms(monke
     assert result["tx_hash"] == tx_hash
     record = restarted_store.get(request_id)
     assert record["authorization_consumed"] == 1
-    assert record["raw_transaction"] is None
+    assert "raw_transaction" not in record
+    assert restarted_store.get_signed_transaction(request_id) is None
 
 
 def test_postgres_nonce_reservation_uses_shared_ledger_allocation():
