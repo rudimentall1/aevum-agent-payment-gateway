@@ -201,4 +201,13 @@ At the beginning of every session:
 - The implementation makes Fernet state private (`_cipher`) in both ledger adapters, adds `has_signed_transaction()` and `get_signed_transaction()`, and excludes encrypted transaction blobs from general payment records.
 - Reconciliation uses the new store API. It still requires the durable `authorization_consumed` marker before decrypting/rebroadcasting and sends only the identical stored bytes.
 - No changes were made to transaction construction, payer/agent signatures, nonce allocation, Verigate authorization/consume sequencing, EVM calldata, or contract behavior.
-- PR #6 is Draft. Final Gateway/PostgreSQL test and Docker results are pending; do not treat this change as verified until the latest head's workflow completes.
+- PR #6's exact latest head `33ca75296ac9e1929747b6fed9e379405d7e1141` passed [Gateway CI run #46115500532](https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/46115500532): **49 passed, 1 warning** in Gateway unit + PostgreSQL 16 integration tests, followed by a successful `docker build -f gateway/Dockerfile`.
+- The same PR head passed [Solidity CI run #46115500517](https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/46115500517): `forge build --sizes` and `forge test -vvv`.
+- The PR remains open and Draft; nothing was merged. The warning was from the test runtime/database log; the pytest summary is green.
+
+## Verification result — 2026-11-28
+
+- Final verification is attached to PR #6 head `33ca75296ac9e1929747b6fed9e379405d7e1141`, which includes both adapter changes, regression tests, architecture documentation and this checkpoint update.
+- General payment records no longer include ciphertext. Store-owned methods are the only access path for signed transaction presence/decryption. The existing Fernet ciphertext format and key remain unchanged.
+- Reconciliation still checks `authorization_consumed` before calling `get_signed_transaction()`, and only the identical stored bytes are eligible for rebroadcast.
+- No live QDay RPC/payment was performed. This is code and CI verification only.
