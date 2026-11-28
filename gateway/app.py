@@ -294,7 +294,7 @@ class PaymentStore:
     def __init__(self, path: str = DB_PATH, encryption_key: str | bytes | None = None):
         self.path = path
         key = encryption_key if encryption_key is not None else TX_ENCRYPTION_KEY
-        self.cipher = Fernet(key.encode() if isinstance(key, str) else key) if key else None
+        self._cipher = Fernet(key.encode() if isinstance(key, str) else key) if key else None
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""
@@ -352,15 +352,35 @@ class PaymentStore:
         self, request_id: str, tx_hash: str, raw_transaction: bytes,
         chain_id: int | None = None, executor_address: str | None = None, nonce: int | None = None,
     ) -> None:
-        if self.cipher is None:
+        if self._cipher is None:
             raise RuntimeError("AEVUMPAY_TX_ENCRYPTION_KEY is required to persist signed transactions")
-        encrypted_transaction = self.cipher.encrypt(raw_transaction)
+        encrypted_transaction = self._cipher.encrypt(raw_transaction)
         with self._connect() as db:
             db.execute(
                 """UPDATE payments SET status='SIGNED_AWAITING_CONSUME',
                    tx_hash=?, raw_transaction=?, updated_at=? WHERE request_id=?""",
                 (tx_hash, encrypted_transaction, int(time.time()), request_id.lower()),
             )
+
+    def has_signed_transaction(self, request_id: str) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM payments WHERE request_id=? AND raw_transaction IS NOT NULL",
+                (request_id.lower(),),
+            ).fetchone()
+            return row is not None
+
+    def get_signed_transaction(self, request_id: str) -> bytes | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT raw_transaction FROM payments WHERE request_id=?",
+                (request_id.lower(),),
+            ).fetchone()
+        if row is None or row["raw_transaction"] is None:
+            return None
+        if self._cipher is None:
+            raise RuntimeError("AEVUMPAY_TX_ENCRYPTION_KEY is required to decrypt signed transactions")
+        return self._cipher.decrypt(row["raw_transaction"])
 
     def clear_signed_transaction(self, request_id: str) -> None:
         with self._connect() as db:
@@ -371,7 +391,12 @@ class PaymentStore:
 
     def get(self, request_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
-            row = db.execute("SELECT * FROM payments WHERE request_id=?", (request_id.lower(),)).fetchone()
+            row = db.execute(
+                """SELECT request_id, intent_id, payer, recipient, amount_base_units,
+                          status, tx_hash, authorization_consumed, detail, created_at, updated_at
+                   FROM payments WHERE request_id=?""",
+                (request_id.lower(),),
+            ).fetchone()
             return dict(row) if row else None
 
 def create_payment_store():
@@ -815,18 +840,26 @@ def reconcile_payment(request_id: str) -> dict[str, Any]:
     record = store.get(request_id)
     if record is None:
         raise HTTPException(status_code=404, detail="payment not found")
-    if record["status"] in ("CONFIRMED", "REVERTED", "REJECTED") and not record.get("raw_transaction"):
-        record.pop("raw_transaction", None)
+    has_signed_transaction = store.has_signed_transaction(request_id)
+    if record["status"] in ("CONFIRMED", "REVERTED", "REJECTED") and not has_signed_transaction:
         return record
     if not record.get("authorization_consumed"):
         raise HTTPException(
             status_code=409,
             detail="Verigate consume is not confirmed in the ledger; manual authorization reconciliation required",
         )
-    if not record.get("raw_transaction") or store.cipher is None:
+    if not has_signed_transaction:
         raise HTTPException(status_code=409, detail="no encrypted signed transaction is available for reconciliation")
     try:
-        raw_transaction = store.cipher.decrypt(record["raw_transaction"])
+        raw_transaction = store.get_signed_transaction(request_id)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="no encrypted signed transaction is available for reconciliation",
+        ) from exc
+    if raw_transaction is None:
+        raise HTTPException(status_code=409, detail="no encrypted signed transaction is available for reconciliation")
+    try:
         expected_hash = Web3.keccak(raw_transaction).hex()
         w3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": HTTP_TIMEOUT}))
         if not w3.is_connected() or w3.eth.chain_id != CHAIN_ID:
@@ -864,9 +897,7 @@ def reconcile_payment(request_id: str) -> dict[str, Any]:
             request_id, "PENDING", record.get("tx_hash") or None,
             f"reconciliation incomplete: {type(exc).__name__}",
         )
-    result = store.get(request_id) or {}
-    result.pop("raw_transaction", None)
-    return result
+    return store.get(request_id) or {}
 
 
 @app.get("/v1/payments/{request_id}", dependencies=[Depends(require_gateway_key)])
@@ -878,5 +909,4 @@ def payment_status(request_id: str) -> dict[str, Any]:
     record = store.get(request_id)
     if record is None:
         raise HTTPException(status_code=404, detail="payment not found")
-    record.pop("raw_transaction", None)
     return record
