@@ -49,3 +49,7 @@ Aevum's public materials conflict on whether ERC-4337/session-key infrastructure
 - Contract amounts are uint256 base units.
 - tUSD8 has 6 decimals according to the Starter Kit; convert using decimal arithmetic, never binary floating point.
 - Canonical intent serialization must be byte-compatible with the pinned Verigate signer. Python/JavaScript timestamp serialization differs for integer-valued floats; use fixtures and do not improvise canonical JSON.
+
+## Encrypted signed-transaction storage
+
+SQLite and PostgreSQL payment stores own the Fernet encryption key as a private implementation detail. General `get(request_id)` calls return payment metadata only and never include the encrypted transaction blob. Callers use `has_signed_transaction(request_id)` to check availability without reading transaction bytes, and `get_signed_transaction(request_id)` to retrieve the exact decrypted bytes when reconciliation is permitted. The reconciliation endpoint checks the durable Verigate-consumed marker before decrypting or broadcasting; it never rebuilds the signed transaction. Keep the encryption key stable across restarts and outside source control.

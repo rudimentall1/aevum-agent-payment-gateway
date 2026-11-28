@@ -28,7 +28,7 @@ class PostgresPaymentStore:
         if not encryption_key:
             raise ValueError("transaction encryption key is required")
         key = encryption_key.encode() if isinstance(encryption_key, str) else encryption_key
-        self.cipher = Fernet(key)
+        self._cipher = Fernet(key)
         self.database_url = database_url
         self.initialize()
 
@@ -168,7 +168,7 @@ class PostgresPaymentStore:
         self, request_id: str, tx_hash: str, raw_transaction: bytes,
         chain_id: int, executor_address: str, nonce: int,
     ) -> None:
-        encrypted = self.cipher.encrypt(raw_transaction)
+        encrypted = self._cipher.encrypt(raw_transaction)
         now = int(time.time())
         with self._connect() as db:
             payment = db.execute(
@@ -270,6 +270,25 @@ class PostgresPaymentStore:
                 (now, normalized_id),
             )
 
+    def has_signed_transaction(self, request_id: str) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT 1 FROM aevumpay_payments
+                   WHERE request_id=%s AND raw_transaction IS NOT NULL""",
+                (request_id.lower(),),
+            ).fetchone()
+            return row is not None
+
+    def get_signed_transaction(self, request_id: str) -> bytes | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT raw_transaction FROM aevumpay_payments WHERE request_id=%s",
+                (request_id.lower(),),
+            ).fetchone()
+        if row is None or row["raw_transaction"] is None:
+            return None
+        return self._cipher.decrypt(row["raw_transaction"])
+
     def clear_signed_transaction(self, request_id: str) -> None:
         with self._connect() as db:
             db.execute(
@@ -281,7 +300,9 @@ class PostgresPaymentStore:
     def get(self, request_id: str) -> dict[str, Any] | None:
         with self._connect() as db:
             row = db.execute(
-                "SELECT * FROM aevumpay_payments WHERE request_id=%s",
+                """SELECT request_id, intent_id, payer, recipient, amount_base_units,
+                          status, tx_hash, authorization_consumed, detail, created_at, updated_at
+                   FROM aevumpay_payments WHERE request_id=%s""",
                 (request_id.lower(),),
             ).fetchone()
             return dict(row) if row else None
