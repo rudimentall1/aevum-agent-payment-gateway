@@ -109,7 +109,8 @@ def test_payment_receipt_requires_matching_transfer_and_router_events(monkeypatc
 
 
 
-def test_signed_transaction_decryption_requires_the_persisted_key(tmp_path):
+def test_signed_transaction_decryption_requires_the_persisted_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(gateway_app, "TX_ENCRYPTION_KEY", "")
     encryption_key = Fernet.generate_key()
     database_path = str(tmp_path / "key-required.sqlite")
     store = PaymentStore(database_path, encryption_key=encryption_key)
