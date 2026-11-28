@@ -64,6 +64,7 @@ def test_signed_transaction_and_consume_marker_are_atomic_and_durable():
     assert signed["status"] == "SIGNED_AWAITING_CONSUME"
     assert "raw_transaction" not in signed
     assert not hasattr(store, "cipher")
+    assert store.has_signed_transaction(req.request_id)
     assert store.get_signed_transaction(req.request_id) == raw
 
     restarted = PostgresPaymentStore(DATABASE_URL, key)
@@ -103,6 +104,7 @@ def test_clear_signed_transaction_preserves_nonce_audit_record():
 
     record = store.get(req.request_id)
     assert "raw_transaction" not in record
+    assert not store.has_signed_transaction(req.request_id)
     assert store.get_signed_transaction(req.request_id) is None
     assert record["status"] == "SIGNED_AWAITING_CONSUME"
     assert store.get_nonce_reservation(req.request_id)["nonce"] == nonce
@@ -246,6 +248,7 @@ def test_postgres_reconcile_after_store_restart_broadcasts_identical_signed_byte
     assert result["tx_hash"] == tx_hash
     assert restarted.get(req.request_id)["authorization_consumed"] is True
     assert "raw_transaction" not in restarted.get(req.request_id)
+    assert not restarted.has_signed_transaction(req.request_id)
     assert restarted.get_signed_transaction(req.request_id) is None
     assert restarted.get_nonce_reservation(req.request_id)["state"] == "CONFIRMED"
 
