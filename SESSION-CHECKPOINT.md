@@ -193,3 +193,12 @@ At the beginning of every session:
   - Solidity CI: success. https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/44538630577
 - Current code includes the PostgreSQL safe nonce release and legacy migration, Verigate malformed-input hardening, manual QDay verification and guarded router deployment workflows.
 - After the README/checkpoint documentation updates, re-check CI on the resulting HEAD. Do not claim live deployment/payment or live Verigate integration until the manual workflows and external setup have actually been run.
+
+## Signed transaction encryption boundary — 2026-11-28
+
+- Follow-up to the AevumPay architecture baseline: PR [#6](https://github.com/rudimentall1/aevum-agent-payment-gateway/pull/6) addresses the `PaymentStore.cipher` / `PostgresPaymentStore.cipher` field-leak diagnostic.
+- TDD RED confirmed against the original implementation in Gateway CI run [46115292439](https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/46115292439): **40 passed, 8 expected failures**. Failures proved `get()` exposed `raw_transaction` and the store-owned decrypt API did not exist.
+- The implementation makes Fernet state private (`_cipher`) in both ledger adapters, adds `has_signed_transaction()` and `get_signed_transaction()`, and excludes encrypted transaction blobs from general payment records.
+- Reconciliation uses the new store API. It still requires the durable `authorization_consumed` marker before decrypting/rebroadcasting and sends only the identical stored bytes.
+- No changes were made to transaction construction, payer/agent signatures, nonce allocation, Verigate authorization/consume sequencing, EVM calldata, or contract behavior.
+- PR #6 is Draft. Final Gateway/PostgreSQL test and Docker results are pending; do not treat this change as verified until the latest head's workflow completes.
