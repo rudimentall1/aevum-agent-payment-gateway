@@ -62,14 +62,17 @@ def test_signed_transaction_and_consume_marker_are_atomic_and_durable():
                                   "0x000000000000000000000000000000000000aE01", nonce)
     signed = store.get(req.request_id)
     assert signed["status"] == "SIGNED_AWAITING_CONSUME"
-    assert store.cipher.decrypt(signed["raw_transaction"]) == raw
+    assert "raw_transaction" not in signed
+    assert not hasattr(store, "cipher")
+    assert store.get_signed_transaction(req.request_id) == raw
 
     restarted = PostgresPaymentStore(DATABASE_URL, key)
     restarted.update(req.request_id, "AUTHORIZED_CONSUMED")
     record = restarted.get(req.request_id)
     assert record["authorization_consumed"] is True
     assert record["status"] == "AUTHORIZED_CONSUMED"
-    assert record["raw_transaction"] == signed["raw_transaction"]
+    assert "raw_transaction" not in record
+    assert restarted.get_signed_transaction(req.request_id) == raw
 
 
 def test_nonce_reservation_requires_existing_payment_and_survives_restart():
@@ -99,7 +102,8 @@ def test_clear_signed_transaction_preserves_nonce_audit_record():
     store.clear_signed_transaction(req.request_id)
 
     record = store.get(req.request_id)
-    assert record["raw_transaction"] is None
+    assert "raw_transaction" not in record
+    assert store.get_signed_transaction(req.request_id) is None
     assert record["status"] == "SIGNED_AWAITING_CONSUME"
     assert store.get_nonce_reservation(req.request_id)["nonce"] == nonce
 
@@ -241,7 +245,8 @@ def test_postgres_reconcile_after_store_restart_broadcasts_identical_signed_byte
     assert result["status"] == "CONFIRMED"
     assert result["tx_hash"] == tx_hash
     assert restarted.get(req.request_id)["authorization_consumed"] is True
-    assert restarted.get(req.request_id)["raw_transaction"] is None
+    assert "raw_transaction" not in restarted.get(req.request_id)
+    assert restarted.get_signed_transaction(req.request_id) is None
     assert restarted.get_nonce_reservation(req.request_id)["state"] == "CONFIRMED"
 
 
