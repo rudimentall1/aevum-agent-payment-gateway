@@ -51,3 +51,9 @@ Indexes are cached outside the repository. The tool does not rewrite source file
 - This pilot checks the Python gateway only. Solidity contracts and Foundry code are not analyzed.
 
 This is not a security audit. It does not assess authorization correctness, contract vulnerabilities, cryptography, dependency CVEs, secrets, or runtime behavior. It does not replace the repository's existing tests, threat-model review, dependency review, or live evidence requirements.
+
+## Initial scan baseline — 2026-11-28
+
+The completed scan is [Architecture Audit run #46113616391](https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/46113616391). The analyzer returned exit code `1` with **1 diagnostic**, `field-leak`: `PaymentStore.cipher` is referenced outside `PaymentStore` in two places in the same module. Review whether decrypting raw signed transactions should be exposed through a narrow store method instead of exposing the Fernet object. This is a review candidate, not an automatic instruction to refactor payment code.
+
+The JSON report and indexer stderr are available in [artifact 15250443283](https://github.com/rudimentall1/aevum-agent-payment-gateway/actions/runs/46113616391/artifacts/15250443283), retained for 14 days. No application source was changed and no diagnostic was suppressed. Keep this as a dated snapshot, not as a claim about later commits.
